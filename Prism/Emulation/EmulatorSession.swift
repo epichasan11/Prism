@@ -322,7 +322,7 @@ final class EmulatorSession: ObservableObject {
         let drawableSize = CGSize(width: max(1, size.width * scale),
                                   height: max(1, size.height * scale))
         layer.drawableSize = drawableSize
-        core.attachMetalLayer(layer, device: device, commandQueue: commandQueue, drawableSize: drawableSize)
+        core.attach(layer, device: device, commandQueue: commandQueue, drawableSize: drawableSize)
     }
 
     // MARK: - Emulation loop (background)
