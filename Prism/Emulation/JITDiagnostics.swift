@@ -6,14 +6,17 @@
 //  being debugged by a process that holds the debugger entitlement. That is the
 //  mechanism every sideload JIT enabler uses: attach a debugger (StikDebug, a
 //  SideStore/AltStore debug build, Xcode, JITStreamer) and the kernel sets
-//  CS_DEBUGGED on your process, at which point MAP_JIT + mprotect(RX) succeeds.
+//  CS_DEBUGGED on your process, at which point the W^X gate opens.
 //
 //  Detection strategy, cheapest and most reliable first:
 //    1. csops(CS_OPS_STATUS) -> CS_DEBUGGED. Authoritative for "a debugger is
 //       attached", which is exactly what unlocks JIT.
-//    2. A real allocation test: mmap(MAP_JIT) followed by mprotect(RX). This
-//       catches hardened configurations where flags are set but the mapping is
-//       still refused.
+//    2. A real allocation test: mmap a page, then mprotect it to RX. A debugged
+//       process may do that on ordinary anonymous memory; MAP_JIT is only a
+//       second attempt, because on iOS it needs dynamic-codesigning and is
+//       refused for a merely debugged process. Requiring MAP_JIT (as an older
+//       build of this probe did) reports "no JIT" even while StikDebug is
+//       attached.
 //    3. os_proc_available_memory() to decide whether the title can even fit,
 //       independent of JIT.
 //
@@ -118,10 +121,18 @@ enum JITDiagnostics {
         return (flags & csDebugged) != 0
     }
 
+    /// The debugger route grants RX by flipping ordinary anonymous memory. The
+    /// MAP_JIT route needs `dynamic-codesigning` (TrollStore) and is tried as a
+    /// fallback so both kinds of install are covered.
     static func executableMappingWorks() -> Bool {
+        mappingWorks(useMapJIT: false) || mappingWorks(useMapJIT: true)
+    }
+
+    private static func mappingWorks(useMapJIT: Bool) -> Bool {
         let pageSize = Int(getpagesize())
         let length = pageSize * 2
-        let flags = MAP_PRIVATE | MAP_ANON | mapJIT
+        var flags = MAP_PRIVATE | MAP_ANON
+        if useMapJIT { flags |= mapJIT }
 
         guard let pointer = mmap(nil, length, PROT_READ | PROT_WRITE, flags, -1, 0),
               pointer != MAP_FAILED else {
