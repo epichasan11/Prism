@@ -1,0 +1,17 @@
+# Build output: packaging (build/, Payload/), the CI compile gate
+# (build-check/) and the project XcodeGen generates from project.yml.
+build/
+build-check/
+DerivedData/
+Payload/
+Prism.xcodeproj/
+*.ipa
+*.ipa.sha256
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/
+.DS_Store
+Vendor/**/build/
+
+# Azahar iOS core, fetched by Scripts/fetch-azahar.sh (17 MB, pinned).
+Vendor/azahar/*.dylib
