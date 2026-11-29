@@ -1,1 +1,134 @@
-gitdir: /workspace/repo.git/worktrees/53d53c93d09e7f22cb8b20d8
+name: Build unsigned IPA
+
+# Builds Prism on a cloud macOS runner and hands you Prism-unsigned.ipa as an
+# artifact you can download straight to your phone.
+#
+# Trigger it from the GitHub app or Safari: Actions -> Build unsigned IPA ->
+# Run workflow. No Mac, no jailbreak needed for the build itself.
+#
+# The "entitlements" input picks the packaging mode:
+#   none  - unsigned, no entitlements. For KSign / Sideloadly / AltStore and
+#           any certificate or provisioning profile (the safe default).
+#   troll - unsigned, then ad-hoc signed with Prism/Prism.entitlements, so
+#           get-task-allow + increased-memory-limit + extended-virtual-addressing
+#           are inside the binary. Use this for TrollStore or a jailbroken
+#           device: that is what makes "Launch with JIT" and the raised memory
+#           ceiling work.
+
+on:
+  workflow_dispatch:
+    inputs:
+      entitlements:
+        description: "Packaging mode for the IPA"
+        type: choice
+        options:
+          - none
+          - troll
+        default: none
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@v4
+
+      # The 3DS core is a prebuilt iOS dylib from Azahar's release page, pinned
+      # by version and sha256. It is copied into Prism.app/Frameworks by the
+      # target's post-build script and opened with dlopen at runtime; nothing
+      # is linked, so the build gate below compiles it like any other source.
+      - name: Fetch the Azahar (3DS) core
+        shell: bash
+        run: |
+          chmod +x Scripts/fetch-azahar.sh
+          ./Scripts/fetch-azahar.sh
+          test -f Vendor/azahar/azahar_libretro.dylib
+
+      # The DS core is a second prebuilt iOS dylib, pinned the same way. The
+      # adapter declines hardware rendering, so the core runs its software
+      # renderer and feeds the app's CPU framebuffer path.
+      - name: Fetch the melonDS (DS) core
+        shell: bash
+        run: |
+          chmod +x Scripts/fetch-melonds.sh
+          ./Scripts/fetch-melonds.sh
+          test -f Vendor/melonds/melondsds_libretro.dylib
+
+      - name: Report the toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Prism.xcodeproj
+        run: xcodegen generate --spec project.yml
+
+      # XcodeGen only writes a *shared* scheme for entries declared under
+      # `schemes:` (or a target-level `scheme:`) in project.yml. Without one,
+      # `xcodebuild -scheme Prism` would exit 65 for a reason that has nothing
+      # to do with the code, so the scheme is asserted here instead of being
+      # discovered inside the compile gate.
+      - name: Verify the generated scheme is shared
+        shell: bash
+        run: |
+          xcodebuild -list -project Prism.xcodeproj
+          # Deterministic: XcodeGen writes a shared scheme only for entries
+          # under `schemes:` in project.yml. Deliberately no grep against the
+          # -list text, which would add a format-dependent way to fail.
+          test -f Prism.xcodeproj/xcshareddata/xcschemes/Prism.xcscheme
+
+      # Hard compile gate: fails the run on any Swift/ObjC++/link error before
+      # anything is packaged. It runs after generation, against the generated
+      # project, using the configuration the scheme's Run action uses (Debug);
+      # the shipping Release product is compiled by the packaging step below, so
+      # both configurations are covered and a failure in either is fatal.
+      # -destination alone selects the iphoneos SDK for generic/platform=iOS;
+      # adding -sdk as well would let two options describe the same thing.
+      # Derived data lands in build-check/ (gitignored, never packaged, never
+      # inside Payload/ and not part of any zip).
+      - name: Compile for iOS without signing
+        shell: bash
+        run: |
+          xcodebuild \
+            -project Prism.xcodeproj \
+            -scheme Prism \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build-check \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Build and package the IPA
+        run: |
+          chmod +x Scripts/build-ipa.sh
+          ./Scripts/build-ipa.sh "${{ inputs.entitlements || 'none' }}"
+
+      - name: Verify the payload
+        shell: bash
+        run: |
+          test -f Prism-unsigned.ipa
+          test -f Prism-unsigned.ipa.sha256
+          unzip -l Prism-unsigned.ipa | grep 'Payload/Prism.app/Prism$'
+          unzip -l Prism-unsigned.ipa | grep 'Payload/Prism.app/Info.plist'
+          # The 3DS core has to be inside the bundle, otherwise the app ships
+          # without emulation and only reports "not linked".
+          unzip -l Prism-unsigned.ipa | grep 'Payload/Prism.app/Frameworks/azahar_libretro.dylib'
+          unzip -l Prism-unsigned.ipa | grep 'Payload/Prism.app/Frameworks/melondsds_libretro.dylib'
+
+      - name: Upload the IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Prism-unsigned-ipa
+          path: |
+            Prism-unsigned.ipa
+            Prism-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 30
