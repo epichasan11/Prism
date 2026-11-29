@@ -13,5 +13,6 @@ Prism.xcodeproj/
 .DS_Store
 Vendor/**/build/
 
-# Azahar iOS core, fetched by Scripts/fetch-azahar.sh (17 MB, pinned).
+# Emulator cores, fetched by Scripts/fetch-azahar.sh and Scripts/fetch-melonds.sh.
 Vendor/azahar/*.dylib
+Vendor/melonds/*.dylib
