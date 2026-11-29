@@ -122,8 +122,8 @@ struct SettingsView: View {
     }
 
     private func coreRow(platform: GamePlatform) -> some View {
-        let available = PRISMEmulatorCore.isCoreAvailable(for: platform.bridgeValue)
-        let coreName = PRISMEmulatorCore.coreDisplayName(for: platform.bridgeValue)
+        let available = PRISMEmulatorCore.isCoreAvailable(forPlatform: platform.bridgeValue)
+        let coreName = PRISMEmulatorCore.coreDisplayName(forPlatform: platform.bridgeValue)
         return HStack {
             Image(systemName: platform.symbolName)
                 .foregroundStyle(platform.badgeColor)
